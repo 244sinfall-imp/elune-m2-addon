@@ -605,6 +605,15 @@ def _apply_material_overrides(model, geosets, batches):
             mi = len(model.materials) - 1
 
         combo = len(model.texture_lookup)
+        # The base file may keep some combo tables shorter (retail props often
+        # ship an empty texcoord table); pad them so index ``combo`` exists in
+        # every table the batch points into.
+        while len(model.tex_coord_combos) < combo:
+            model.tex_coord_combos.append(0)
+        while len(model.tex_weight_combos) < combo:
+            model.tex_weight_combos.append(0)
+        while len(model.tex_transform_combos) < combo:
+            model.tex_transform_combos.append(0xFFFF)
         model.texture_lookup.append(ti)
         model.tex_coord_combos.append(0)
         # Point the weight/transform slices at whatever this batch already used,

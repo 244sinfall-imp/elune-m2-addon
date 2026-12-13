@@ -1018,8 +1018,18 @@ def write_custom_character(model, skel_file_id, skin_file_ids,
 
 
 # ---------------------------------------------------------------------------
+_OFF_SEQUENCES = 0x1C
 _OFF_VERTICES = 0x3C
+_OFF_TEXTURES = 0x50
+_OFF_MATERIALS = 0x70
 _OFF_BONECOMBOS = 0x78
+_OFF_TEXCOMBOS = 0x80
+_OFF_TEXCOORDCOMBOS = 0x88
+_OFF_TEXWEIGHTCOMBOS = 0x90
+_OFF_TEXTRANSFORMCOMBOS = 0x98
+_OFF_BOUNDS = 0xA0
+_OFF_COLLISION_BOUNDS = 0xBC
+_OFF_COLLISION_ARRAYS = 0xD8
 
 
 def sfid_count(original_bytes):
@@ -1222,10 +1232,58 @@ def patch_m2(original_bytes, model, skin_file_ids=None, skid=None, drop=()):
         block += struct.pack("<%dH" % len(model.bone_lookup), *model.bone_lookup)
     struct.pack_into("<II", block, _OFF_BONECOMBOS, len(model.bone_lookup), bc_off)
 
+    # Material/texture tables: _apply_material_overrides may have grown them
+    # (new texture, material, combo slots for our batches). Write them all from
+    # the model so the batches never index past the base file's tables.
+    def put_array(hoff, data, count):
+        align4()
+        off = len(block) if count else 0
+        block.extend(data)
+        struct.pack_into("<II", block, hoff, count, off)
+
+    tex_structs = bytearray()
+    names = []
+    for t in model.textures:
+        fn = ((t.filename or "").encode("utf-8") + b"\x00") if t.filename else b""
+        names.append(fn)
+    name_offs = []
+    for fn in names:
+        if fn:
+            align4()
+            name_offs.append(len(block))
+            block.extend(fn)
+        else:
+            name_offs.append(0)
+    for t, fn, fo in zip(model.textures, names, name_offs):
+        tex_structs += struct.pack("<IIII", t.type & 0xFFFFFFFF, t.flags & 0xFFFFFFFF, len(fn), fo)
+    put_array(_OFF_TEXTURES, tex_structs, len(model.textures))
+    put_array(_OFF_MATERIALS, b"".join(struct.pack("<HH", m.flags & 0xFFFF, m.blend_mode & 0xFFFF)
+                                       for m in model.materials), len(model.materials))
+    for hoff, arr in ((_OFF_TEXCOMBOS, model.texture_lookup),
+                      (_OFF_TEXCOORDCOMBOS, model.tex_coord_combos),
+                      (_OFF_TEXWEIGHTCOMBOS, model.tex_weight_combos),
+                      (_OFF_TEXTRANSFORMCOMBOS, model.tex_transform_combos)):
+        put_array(hoff, struct.pack("<%dH" % len(arr), *(v & 0xFFFF for v in arr)), len(arr))
+
+    # Bounds: the base file's boxes describe the base model, not ours. Render
+    # box, collision box and every sequence box follow the new vertices; the
+    # base collision mesh no longer matches, so it is dropped (many retail
+    # props ship without one).
+    if model.vertices:
+        mn, mx, radius = _bounds(model.vertices)
+        struct.pack_into("<7f", block, _OFF_BOUNDS, *mn, *mx, radius)
+        struct.pack_into("<7f", block, _OFF_COLLISION_BOUNDS, *mn, *mx, radius)
+        struct.pack_into("<6I", block, _OFF_COLLISION_ARRAYS, 0, 0, 0, 0, 0, 0)
+        nseq, seq_off = struct.unpack_from("<II", block, _OFF_SEQUENCES)
+        for i in range(nseq):
+            struct.pack_into("<7f", block, seq_off + i * 64 + 32, *mn, *mx, radius)
+        drop = set(drop) | {b"PCOL"}
+
     skin_bytes = write_skin(model.skin, modern=True) if model.skin else None
     if not chunked:
         return bytes(block), skin_bytes
 
+    tex_ids = [int(t.file_data_id) & 0xFFFFFFFF for t in model.textures]
     out = bytearray()
     seen_skid = False
     pos = 0
@@ -1242,6 +1300,14 @@ def patch_m2(original_bytes, model, skin_file_ids=None, skid=None, drop=()):
         elif name == b"SKID" and skid is not None:
             out += b"SKID" + struct.pack("<II", 4, int(skid) & 0xFFFFFFFF)
             seen_skid = True
+        elif name == b"TXID":
+            tx = struct.pack("<%dI" % len(tex_ids), *tex_ids)
+            out += b"TXID" + struct.pack("<I", len(tx)) + tx
+        elif name == b"TXAC":
+            # 2 bytes per texture; keep the base values, zero for new ones.
+            old_ac = orig[pos + 8:end]
+            ac = (old_ac + bytes(2 * len(tex_ids)))[:2 * len(tex_ids)]
+            out += b"TXAC" + struct.pack("<I", len(ac)) + ac
         elif name in drop:
             pass                      # remove this chunk
         else:
