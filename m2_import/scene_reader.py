@@ -404,6 +404,7 @@ def _read_attachments(model, meta):
 
 # ---------------------------------------------------------------------------
 def _read_geometry(model, objects, meta, mirror_x):
+    from .from_scene import is_helper_box
     # EVERY mesh is exported (filtering on m2_order, as this used to, silently
     def _order_key(o):
         gid = geoset_id_from_name(o.name)
@@ -654,4 +655,9 @@ def _vertex_weights(mv, g2b):
     for k, (bi, w) in enumerate(pairs):
         weights[k] = max(0, min(255, int(round(w * 255))))
         indices[k] = bi
+    if not pairs:
+        # Unweighted vertex: bind it fully to bone 0, like from_scene does.
+        # All-zero weights skin every vertex to the origin (flat model) and
+        # leave the submesh bone palette empty.
+        weights[0] = 255
     return tuple(weights), tuple(indices)
