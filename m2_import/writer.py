@@ -970,6 +970,12 @@ def write_m2_chunked(model, version=274, skin_file_ids=None, texture_file_ids=No
         build_render_tables(model)
         block = write_m2(model, version=version,
                          track_nseq=(orig_nseq if skel_based else None))
+        # Global flag 0x40000000 announces a PCOL chunk (retail never sets it
+        # without one); keep it only when a PCOL chunk is actually written.
+        if "PCOL" not in (model.aux_chunks or {}):
+            gflags = struct.unpack_from("<I", block, 0x10)[0]
+            if gflags & 0x40000000:
+                block = block[:0x10] + struct.pack("<I", gflags & ~0x40000000) + block[0x14:]
     finally:
         if saved is not None:
             (model.bones, model.sequences, model.seq_lookup,
