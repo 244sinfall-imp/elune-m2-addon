@@ -477,6 +477,27 @@ def _build_armature(model, name, mirror_x, collection, bone_tilt=0.0):
     return arm_obj
 
 
+def _build_collision_mesh(model, name, mirror_x, collection):
+    """The header collision triangles as a hidden-in-render wire mesh named
+    ``M2_Collision``; export writes it back as the collision mesh."""
+    cm = getattr(model, "collision_mesh", None)
+    if not cm:
+        return None
+    verts = [_convert_pos(p, mirror_x) for p in cm.positions]
+    tris = [tuple(cm.indices[3 * t:3 * t + 3]) for t in range(cm.triangle_count)]
+    if mirror_x:                       # mirroring flips the winding
+        tris = [(a, c, b) for a, b, c in tris]
+    me = bpy.data.meshes.new(name + "_Collision")
+    me.from_pydata(verts, [], tris)
+    me.update()
+    obj = bpy.data.objects.new("M2_Collision", me)
+    obj["m2_collision_mesh"] = 1
+    obj.display_type = "WIRE"
+    obj.hide_render = True
+    collection.objects.link(obj)
+    return obj
+
+
 def _build_bounds_box(model, name, mirror_x, collection, kind="bounding"):
     """An editable wireframe box: the render bounds ("bounding") or the
     collision box ("collision"). The client frames the character and transmog
@@ -624,6 +645,9 @@ def build(model, *, import_armature=True, mirror_x=False,
         anim_builder.add_missing_events(model, arm_obj, name, mirror_x,
                                         collection, _log)
     if import_bounds:
+        if _build_collision_mesh(model, name, mirror_x, collection) is not None:
+            _log("created collision mesh 'M2_Collision' (%d triangles; exported "
+                 "as the model's collision)" % model.collision_mesh.triangle_count)
         if _build_bounds_box(model, name, mirror_x, collection) is not None:
             _log("created editable render bounds 'M2_BoundingBox'")
         if _build_bounds_box(model, name, mirror_x, collection, kind="collision") is not None:

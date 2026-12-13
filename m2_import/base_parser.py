@@ -277,9 +277,19 @@ class BaseM2Parser:
             self.model.collision_min = (r.f32(), r.f32(), r.f32())  # collision_box
             self.model.collision_max = (r.f32(), r.f32(), r.f32())
             self.model.collision_radius = r.f32()  # collision_sphere_radius
-            r.m2array()                  # collisionIndices
-            r.m2array()                  # collisionPositions
-            r.m2array()                  # collisionFaceNormals
+            c_idx = r.m2array()          # collisionIndices
+            c_pos = r.m2array()          # collisionPositions
+            c_nrm = r.m2array()          # collisionFaceNormals
+            try:
+                from .collision import CollisionMesh
+                idx = c_idx.read_u16(self.reader)
+                pos = c_pos.read(self.reader, lambda rr: rr.vec3())
+                nrm = c_nrm.read(self.reader, lambda rr: rr.vec3())
+                if idx and pos and max(idx) < len(pos):
+                    self.model.collision_mesh = CollisionMesh(
+                        pos, idx, nrm if len(nrm) == len(idx) // 3 else None)
+            except Exception as exc:  # noqa: BLE001 - collision is optional
+                print("[M2] warning: collision mesh not read: %r" % exc)
             self._a_attachments = r.m2array()   # attachments
             self._a_attachment_lookup = r.m2array()  # attachmentIndicesById
         except Exception as exc:  # noqa: BLE001
