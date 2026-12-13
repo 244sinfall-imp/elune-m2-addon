@@ -1292,18 +1292,34 @@ def patch_m2(original_bytes, model, skin_file_ids=None, skid=None, drop=()):
         put_array(hoff, struct.pack("<%dH" % len(arr), *(v & 0xFFFF for v in arr)), len(arr))
 
     # Bounds: the base file's boxes describe the base model, not ours. Render
-    # box, collision box and every sequence box follow the new vertices; the
-    # base collision mesh no longer matches, so it is dropped (many retail
-    # props ship without one).
+    # box and every sequence box follow the new vertices. The base collision
+    # mesh no longer matches: it is replaced by the model's collision mesh
+    # (or cleared if there is none), and the collision box follows that mesh.
+    # The base PCOL chunk (housing collision) is dropped together with global
+    # flag 0x40000000: retail never sets that flag without a PCOL chunk.
     if model.vertices:
         mn, mx, radius = _bounds(model.vertices)
         struct.pack_into("<7f", block, _OFF_BOUNDS, *mn, *mx, radius)
-        struct.pack_into("<7f", block, _OFF_COLLISION_BOUNDS, *mn, *mx, radius)
-        struct.pack_into("<6I", block, _OFF_COLLISION_ARRAYS, 0, 0, 0, 0, 0, 0)
+        coll = _collision_payload(model)
+        if coll:
+            offs = []
+            for data in coll[:3]:
+                align4()
+                offs.append(len(block))
+                block.extend(data)
+            cmn, cmx, crad = coll[3]
+            struct.pack_into("<7f", block, _OFF_COLLISION_BOUNDS, *cmn, *cmx, crad)
+            struct.pack_into("<6I", block, _OFF_COLLISION_ARRAYS,
+                             coll[4][0], offs[0], coll[4][1], offs[1], coll[4][2], offs[2])
+        else:
+            struct.pack_into("<7f", block, _OFF_COLLISION_BOUNDS, *mn, *mx, radius)
+            struct.pack_into("<6I", block, _OFF_COLLISION_ARRAYS, 0, 0, 0, 0, 0, 0)
         nseq, seq_off = struct.unpack_from("<II", block, _OFF_SEQUENCES)
         for i in range(nseq):
             struct.pack_into("<7f", block, seq_off + i * 64 + 32, *mn, *mx, radius)
         drop = set(drop) | {b"PCOL"}
+        gflags = struct.unpack_from("<I", block, 0x10)[0]
+        struct.pack_into("<I", block, 0x10, gflags & ~0x40000000)
 
     skin_bytes = write_skin(model.skin, modern=True) if model.skin else None
     if not chunked:
