@@ -68,6 +68,27 @@ def _fix_degenerate_duration(seq):
     return seq
 
 
+# Key bone ids (wowdev M2 bone keyBoneId) guessed from plain bone names.
+_KEY_BONE_BY_NAME = (("head", 6), ("jaw", 7))
+
+
+def _auto_key_bones(ordered):
+    """``{bone_index: key_bone_id}`` for an unstamped rig: the first root bone
+    is Root (26); the first bone named like head / jaw gets 6 / 7."""
+    out = {}
+    roots = [i for i, b in enumerate(ordered) if b.parent is None]
+    if roots:
+        out[roots[0]] = 26
+    taken = set(out.values())
+    for i, b in enumerate(ordered):
+        n = b.name.lower()
+        for word, kb in _KEY_BONE_BY_NAME:
+            if kb not in taken and i not in out and word in n:
+                out[i] = kb
+                taken.add(kb)
+    return out
+
+
 # ---------------------------------------------------------------------------
 def _build_bones(model, arm, mirror_x):
     ordered = _topo_bones(arm.data)
@@ -91,6 +112,19 @@ def _build_bones(model, arm, mirror_x):
         b.rotation = M2AnimTrack()
         b.scale = M2AnimTrack()
         model.bones.append(b)
+
+    # A hand-built rig carries no key bone stamps. Retail creatures always
+    # mark at least Root (26) and usually Head (6) / Jaw (7); the client
+    # resolves the root, head-look and name-plate bones through this table.
+    if not key_lookup and model.bones:
+        auto = _auto_key_bones(ordered)
+        for i, kb in auto.items():
+            model.bones[i].key_bone_id = kb
+            key_lookup.setdefault(kb, i)
+        if auto:
+            print("[M2] key bones assigned by name: %s"
+                  % ", ".join("%s=%d" % (ordered[i].name, kb) for i, kb in sorted(auto.items())),
+                  flush=True)
 
     # keyBoneLookup: the client finds named bones (root, hands, ...) through it,
     # so rebuild it rather than shipping an empty table.
