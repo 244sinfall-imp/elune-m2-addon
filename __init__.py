@@ -493,6 +493,21 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
         description="Export from the selected objects only, instead of the whole scene",
         default=False,
     )
+    auto_collision: BoolProperty(
+        name="Auto Collision",
+        description="Write a collision mesh so players cannot walk through the "
+                    "model. A mesh object named 'M2_Collision...' is always used "
+                    "as is; without one, a convex hull of the exported mesh is "
+                    "generated when this is on. Off = no collision unless an "
+                    "M2_Collision object exists",
+        default=True,
+    )
+    collision_max_triangles: bpy.props.IntProperty(
+        name="Collision Triangle Cap",
+        description="Upper limit for the generated collision hull (retail props "
+                    "use about 12-320 collision triangles)",
+        default=256, min=12, max=4096,
+    )
 
     def draw(self, context):
         layout = self.layout
@@ -504,6 +519,7 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
                 layout.prop(self, "texture_file_id")
                 layout.prop(self, "m2_version")
                 layout.prop(self, "all_geosets_visible")
+                self._draw_collision(layout)
                 layout.label(text="Mesh + armature + animation -> standalone M2.")
                 layout.prop(self, "export_scale")
                 layout.prop(self, "selected_only")
@@ -520,6 +536,7 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
                 layout.prop(self, "base_m2_path")
                 layout.prop(self, "m2_version")
                 layout.prop(self, "skin_file_id")
+                self._draw_collision(layout)
             layout.prop(self, "body_texture_id")
         layout.prop(self, "source_m2_path")
         layout.prop(self, "export_scale")
@@ -527,6 +544,18 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
         layout.prop(self, "mirror_x")
         if self.container == "CHUNKED" and not self.base_m2_path:
             self._draw_phys(context, layout)
+
+    def _draw_collision(self, layout):
+        layout.prop(self, "auto_collision")
+        if self.auto_collision:
+            layout.prop(self, "collision_max_triangles")
+
+    def _set_collision(self, model, objects):
+        from .m2_import import collision
+        model.collision_mesh = collision.from_scene(
+            objects, model, mirror_x=self.mirror_x, auto=self.auto_collision,
+            max_triangles=self.collision_max_triangles,
+            log=lambda m: print(m, flush=True))
 
     def _draw_phys(self, context, layout):
         from .m2_import import phys_rig
@@ -583,6 +612,7 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
                     texture_file_id=self.texture_file_id,
                     name=os.path.splitext(os.path.basename(self.filepath))[0] or "Model",
                     source_model=src_model)
+                self._set_collision(model, objects)
                 writer.scale_model(model, self.export_scale)
                 _apply_geoset_visibility(model, self.all_geosets_visible, self)
 
@@ -631,6 +661,8 @@ class EXPORT_SCENE_OT_wow_m2(Operator, ExportHelper):
             model = scene_reader.read_scene(
                 objects, mirror_x=self.mirror_x, source_m2=src,
                 fps=context.scene.render.fps or 30, tried=tried)
+            if not (chunked and self.full_custom):
+                self._set_collision(model, objects)
             writer.scale_model(model, self.export_scale)
             if self.body_texture_id:
                 n = 0

@@ -600,8 +600,10 @@ HELPER_BOX_PROPS = ("m2_bounding_box", "m2_collision_box")
 
 
 def is_helper_box(obj):
-    """The editable render-bounds / collision-box objects: never geometry."""
-    return any(obj.get(p) for p in HELPER_BOX_PROPS)
+    """The editable render-bounds / collision-box objects and the collision
+    mesh (``M2_Collision*``): never render geometry."""
+    from .collision import is_collision_mesh
+    return any(obj.get(p) for p in HELPER_BOX_PROPS) or is_collision_mesh(obj)
 
 
 def bounds_override_from_objects(objects, mirror_x, prop="m2_bounding_box"):

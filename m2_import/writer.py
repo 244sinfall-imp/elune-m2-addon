@@ -498,6 +498,8 @@ def scale_model(model, k):
     for s in model.sequences:
         if getattr(s, "bounds", None):
             s.bounds = (s3(s.bounds[0]), s3(s.bounds[1]), float(s.bounds[2]) * k)
+    if getattr(model, "collision_mesh", None):
+        model.collision_mesh = model.collision_mesh.scaled(k)
     for attr in ("bounding_override", "collision_override"):
         ov = getattr(model, attr, None)
         if ov:
@@ -555,6 +557,24 @@ def _collision_bounds(model, render_bounds):
         mn, mx, _ = _bounds(model.vertices)
         return mn, mx, _half_diagonal(mn, mx)
     return render_bounds
+
+
+def _collision_payload(model):
+    """Packed (indices, positions, normals, (min, max, radius), counts) of the
+    model's collision mesh, or None. Retail stores the collision box as the
+    AABB of exactly these vertices, so the box follows the mesh."""
+    from .collision import validate
+    mesh = getattr(model, "collision_mesh", None)
+    if not mesh:
+        return None
+    problems = validate(mesh)
+    if problems:
+        print("[M2] WARNING: collision mesh not written: " + "; ".join(problems), flush=True)
+        return None
+    ib = struct.pack("<%dH" % len(mesh.indices), *mesh.indices)
+    pb = b"".join(struct.pack("<3f", *p) for p in mesh.positions)
+    nb = b"".join(struct.pack("<3f", *n) for n in mesh.normals)
+    return ib, pb, nb, mesh.bounds(), (len(mesh.indices), len(mesh.positions), len(mesh.normals))
 
 
 def _bounds(vertices):
@@ -663,6 +683,11 @@ def write_m2(model, version=264, track_nseq=None):
     cl_off = buf.append(struct.pack("<%dH" % len(cl), *(v & 0xFFFF for v in cl))) \
         if cl else 0
 
+    coll = _collision_payload(model)
+    ci_off = buf.append(coll[0]) if coll else 0
+    cp_off = buf.append(coll[1]) if coll else 0
+    cn_off = buf.append(coll[2]) if coll else 0
+
     bbmin, bbmax, radius = bounds
     h = bytearray()
     h += b"MD20"
@@ -689,12 +714,13 @@ def write_m2(model, version=264, track_nseq=None):
     h += struct.pack("<II", len(tc), tc_off)            # textureTransformCombos
     h += struct.pack("<6f", *bbmin, *bbmax)
     h += struct.pack("<f", radius)
-    cmin, cmax, cradius = _collision_bounds(model, bounds)
+    cmin, cmax, cradius = coll[3] if coll else _collision_bounds(model, bounds)
     h += struct.pack("<6f", *cmin, *cmax)               # collision_box
     h += struct.pack("<f", cradius)                     # collision_sphere_radius
-    h += struct.pack("<II", 0, 0)                       # collisionIndices
-    h += struct.pack("<II", 0, 0)                       # collisionPositions
-    h += struct.pack("<II", 0, 0)                       # collisionFaceNormals
+    ni, nv, nn = (coll[4] if coll else (0, 0, 0))
+    h += struct.pack("<II", ni, ci_off)                 # collisionIndices
+    h += struct.pack("<II", nv, cp_off)                 # collisionPositions
+    h += struct.pack("<II", nn, cn_off)                 # collisionFaceNormals
     h += struct.pack("<II", len(model.attachments), att_off)
     h += struct.pack("<II", len(al), al_off)            # attachmentIndicesById
     h += struct.pack("<II", ev_count, ev_off)           # events

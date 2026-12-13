@@ -270,6 +270,9 @@ class M2Model:
         # (min, max) tuple in WoW space. Overrides the stored / derived box.
         self.bounding_override = None
         self.collision_override = None
+        # Collision triangle mesh (collision.CollisionMesh) written to the
+        # header collisionIndices/Positions/FaceNormals; None = no collision.
+        self.collision_mesh = None
         self.skin = None            # M2SkinProfile (LOD 0)
         self.source_path = ""
         # Retail export extras (preserved from the source where available).
