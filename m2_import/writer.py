@@ -340,6 +340,12 @@ def _write_cameras(buf, model, version):
 def _write_track(buf, track, nseq, kind):
     if track is None or (not track.timelines and track.flat is None):
         return (0, 0xFFFF, (0, 0), (0, 0))
+    # A per-sequence track with no keys in any sequence (a bone that is only
+    # rotated never gets translation keys): retail writes it as an empty
+    # track (0, 0), not as nseq empty timelines.
+    if track.flat is None and track.global_sequence < 0 \
+            and not any(track.timelines):
+        return (0, 0xFFFF, (0, 0), (0, 0))
     interp = track.interpolation_type & 0xFFFF
     gseq = track.global_sequence if track.global_sequence >= 0 else 0xFFFF
     if track.flat is not None:
