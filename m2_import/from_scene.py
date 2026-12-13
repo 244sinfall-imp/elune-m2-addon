@@ -419,6 +419,21 @@ def _build_animation_multi(model, arm, ordered, idx, fps, mirror_x, meta):
 # so "StandWound" wins over "Stand".
 _ANIM_ID_BY_NAME = {name.lower(): aid for aid, name in names.ANIMATION_NAMES.items()}
 
+# Sequence flags retail creature models use for one-shot animations (the clip
+# plays once and blends out; Death also holds its last pose). Looping clips
+# keep the plain 0x20. A clip can override this with an "m2_seq_flags" stamp.
+ONE_SHOT_SEQ_FLAGS = {
+    1: 0xA3,      # Death
+    8: 0xA1,      # StandWound
+    9: 0xA1,      # CombatWound
+    10: 0xA1,     # CombatCritical
+    16: 0xA1,     # AttackUnarmed
+    17: 0xA1,     # Attack1H
+    18: 0xA1,     # Attack2H
+    32: 0xA1,     # SpellCast
+    187: 0xA1,    # JumpLandRun
+}
+
 
 def _anim_id_from_action_name(action_name):
     """(anim_id, variation) parsed from an action name, or None."""
@@ -460,7 +475,12 @@ def _build_animation_named(model, arm, ordered, idx, fps, mirror_x):
         s = M2Sequence()
         s.id = aid
         s.variation_index = var
-        s.flags = 0x20                           # resident/looping default
+        if "m2_seq_flags" in action.keys():
+            s.flags = int(action["m2_seq_flags"])
+        else:
+            s.flags = ONE_SHOT_SEQ_FLAGS.get(aid, 0x20)
+        if "m2_seq_frequency" in action.keys():
+            s.frequency = int(action["m2_seq_frequency"]) & 0x7FFF
         f0, f1 = action.frame_range
         # Retargeted clips carry no stamped duration, so a static pose (one
         # keyframe) would export as an unplayable 1 ms sequence.
