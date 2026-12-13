@@ -32,6 +32,57 @@ class _Buf:
 
 
 # ---------------------------------------------------------------------------
+def _is_prime(n):
+    if n < 2:
+        return False
+    k = 2
+    while k * k <= n:
+        if n % k == 0:
+            return False
+        k += 1
+    return True
+
+
+def build_sequence_lookup(sequences):
+    """sequenceIdxHashById exactly as retail lays it out.
+
+    The client resolves an animation id with an open-addressing hash:
+    ``i = id % n``, then ``i += stride**2`` (stride 1, 2, 3 ...) until the slot
+    holds 0xFFFF (absent) or a sequence with that id. A table without a 0xFFFF
+    slot therefore never terminates for an absent id and hangs the main thread
+    (ERROR #109 soft lock). Retail: one distinct id -> empty table; otherwise
+    size = smallest prime >= 2 * distinct_ids + 1, filled with 0xFFFF, the first
+    sequence index of each id inserted in sequence order.
+    """
+    heads = []
+    seen = set()
+    for i, s in enumerate(sequences or []):
+        sid = int(s.id) & 0xFFFF
+        if sid not in seen:
+            seen.add(sid)
+            heads.append((sid, i))
+    if len(heads) <= 1:
+        return []
+    n = 2 * len(heads) + 1
+    while not _is_prime(n):
+        n += 1
+    table = [0xFFFF] * n
+    for sid, i in heads:
+        j = sid % n
+        stride = 1
+        while table[j] != 0xFFFF:
+            j = (j + stride * stride) % n
+            stride += 1
+        table[j] = i
+    return table
+
+
+def validate_sequence_lookup(table, sequences):
+    """True when every id probe terminates (empty table or a 0xFFFF slot)."""
+    return not table or 0xFFFF in table
+
+
+# ---------------------------------------------------------------------------
 def build_render_tables(model):
     """Generate boneCombos, the per-submesh palette slices, the skin ``bones``"""
     skin = model.skin
@@ -537,7 +588,10 @@ def write_m2(model, version=264, track_nseq=None):
     gl = model.global_loops
     gl_off = buf.append(struct.pack("<%dI" % len(gl), *gl)) if gl else 0
     seq_off = buf.append(b"".join(_pack_sequence(s, seq_bounds) for s in seqs)) if seqs else 0
-    sl = model.seq_lookup
+    # Never trust model.seq_lookup: a table without a 0xFFFF slot hangs the
+    # client (endless hash probe). Rebuild it from the sequences we write.
+    sl = build_sequence_lookup(seqs)
+    model.seq_lookup = list(sl)
     sl_off = buf.append(struct.pack("<%dH" % len(sl), *(v & 0xFFFF for v in sl))) \
         if sl else 0
 
@@ -1009,7 +1063,8 @@ def write_skel(model):
         gl_off = buf.append(struct.pack("<%dI" % len(gl), *gl)) if gl else 0
         seq_off = buf.append(b"".join(_pack_sequence(s, seq_bounds) for s in model.sequences)) \
             if model.sequences else 0
-        sl = model.seq_lookup
+        sl = build_sequence_lookup(model.sequences)
+        model.seq_lookup = list(sl)
         sl_off = buf.append(struct.pack("<%dH" % len(sl), *(v & 0xFFFF for v in sl))) if sl else 0
         h = struct.pack("<II", len(gl), gl_off)
         h += struct.pack("<II", len(model.sequences), seq_off)

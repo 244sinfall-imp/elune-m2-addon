@@ -15,6 +15,7 @@ from .model import (
 from .scene_reader import geoset_id_from_name
 from . import names
 from . import anim_data
+from .writer import build_sequence_lookup
 
 
 def _crc(name):
@@ -361,8 +362,7 @@ def _build_animation_multi(model, arm, ordered, idx, fps, mirror_x, meta):
         lookup = {}
         for i, s in enumerate(sequences):
             lookup.setdefault(s.id, i)
-        model.seq_lookup = [lookup.get(i, 0xFFFF)
-                            for i in range(max(lookup) + 1 if lookup else 1)]
+        model.seq_lookup = build_sequence_lookup(sequences)
 
     # Global-loop durations: from the clips themselves where stamped, else meta.
     loops = list((meta or {}).get("global_loops") or [])
@@ -477,7 +477,7 @@ def _build_animation_named(model, arm, ordered, idx, fps, mirror_x):
     lookup = {}
     for i, s in enumerate(sequences):
         lookup.setdefault(s.id, i)
-    model.seq_lookup = [lookup.get(i, 0xFFFF) for i in range(max(lookup) + 1)]
+    model.seq_lookup = build_sequence_lookup(sequences)
     model.global_loops = []
 
     for si, (aid, var, action) in enumerate(named):
@@ -518,7 +518,7 @@ def _build_animation(model, arm, ordered, fps, mirror_x):
         seq.start_timestamp = 0
         seq.end_timestamp = 1000
         model.sequences = [seq]
-        model.seq_lookup = [0]
+        model.seq_lookup = []                   # one sequence: retail leaves it empty
         return
 
     fr = action.frame_range
@@ -532,7 +532,7 @@ def _build_animation(model, arm, ordered, fps, mirror_x):
     _apply_blend(seq, action)
     _fix_degenerate_duration(seq)
     model.sequences = [seq]
-    model.seq_lookup = [0]
+    model.seq_lookup = []                       # one sequence: retail leaves it empty
 
     fmap = _fcurve_map(action)
     for i, db in enumerate(ordered):
@@ -1678,7 +1678,7 @@ def build_model_from_scene(objects, fps=30, mirror_x=False, texture_file_id=0,
         b.translation = M2AnimTrack(); b.rotation = M2AnimTrack(); b.scale = M2AnimTrack()
         model.bones.append(b)
         seq = M2Sequence(); seq.id = 0; seq.duration = 1000; seq.end_timestamp = 1000
-        model.sequences = [seq]; model.seq_lookup = [0]
+        model.sequences = [seq]; model.seq_lookup = []
 
     # Textures / renderflags / combo tables come from the Blender materials, so
     # a multi-material model exports with its real blend modes and shaders.
